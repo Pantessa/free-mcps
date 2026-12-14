@@ -3,6 +3,7 @@ import type { createMcpHandler } from "mcp-handler";
 import { queries, infoRequest, clip, MARKET_SORTS, type HlResult } from "./hyperliquid";
 import { guardInfoRequest, ALLOWED_INFO_TYPES } from "./info-guard";
 import { awaitSettlement } from "./watch";
+import { accountQueries, PNL_PERIODS } from "./account";
 
 function present(result: HlResult) {
   if (!result.ok) {
@@ -186,6 +187,46 @@ export function registerHyperliquidTools(server: Server): void {
   );
 
   server.registerTool(
+    "account",
+    {
+      title: "Whole Account (one call)",
+      description:
+        "The WHOLE Hyperliquid account for an address in ONE call, with the numbers worked out: total value, available to trade, margin used and its share of value, account leverage, unrealized P&L, P&L and volume for day / week / month / all time, every position on every dex ENRICHED (side, size, entry, mark, value, unrealized P&L in USD and as return on margin, leverage, liquidation price and the percent from the mark to it, margin used, funding paid since open), the count and first resting orders, the last fills (closed P&L, fee), funding paid and received over 7 days, fee rates, account mode, and spot balances with USD values. Prefer this over stitching portfolio + open_orders + fills + ledger. A part that could not be read is null and named in `unread[]`, never shown as zero. Heavier than `positions`: use that when only positions are needed.",
+      inputSchema: { user: userArg },
+    },
+    async ({ user }) => present(await accountQueries.account({ user })),
+  );
+
+  server.registerTool(
+    "positions",
+    {
+      title: "Positions (enriched)",
+      description:
+        "Only the open perp positions of an address, on every dex (main book and builder dexes), each with: side, size, entry, mark, value, unrealized P&L in USD and as return on margin, leverage and its type, liquidation price and the percent the mark must move to reach it, margin used, and funding paid since open (positive = paid, negative = received). Cheap. Answers 'what am I holding' / 'how close am I to liquidation' / 'how is my ETH long doing'.",
+      inputSchema: {
+        user: userArg,
+        coin: z.string().optional().describe('Only this coin ("ETH", "xyz:TSLA" or bare "TSLA").'),
+      },
+    },
+    async ({ user, coin }) => present(await accountQueries.positions({ user, coin })),
+  );
+
+  server.registerTool(
+    "pnl",
+    {
+      title: "P&L Over Time",
+      description:
+        "An address's account value and P&L as a series over a period (day, week, month or allTime), cut to at most 60 points, with the start, the end, the change, the best and worst point, and the largest drawdown. Answers 'how did my account do this week' / 'chart my P&L' / 'what was my worst drawdown'. `scope: \"perp\"` leaves spot out.",
+      inputSchema: {
+        user: userArg,
+        period: z.enum(PNL_PERIODS).optional().describe("day, week (default), month or allTime."),
+        scope: z.enum(["all", "perp"]).optional().describe("all (default: perps + spot) or perp (perps only)."),
+      },
+    },
+    async ({ user, period, scope }) => present(await accountQueries.pnl({ user, period, scope })),
+  );
+
+  server.registerTool(
     "open_orders",
     {
       title: "Open Orders",
@@ -239,6 +280,47 @@ export function registerHyperliquidTools(server: Server): void {
     },
     async ({ user, kind, startTime, endTime }) =>
       present(await queries.ledger({ user, kind, startTime, endTime })),
+  );
+
+  server.registerTool(
+    "order_history",
+    {
+      title: "Order History (final status)",
+      description:
+        "An address's recent orders, one row per order with its FINAL status: filled, canceled, rejected, triggered or still open, and the reason in plain words (for example 'Rejected: not enough margin for the order', 'Canceled: it was reduce-only and there was no position left'). Filter by `coin` or `outcome`. Answers 'why did my order not go through' / 'what happened to my stop'. For one order by id use order_status; for executions use fills.",
+      inputSchema: {
+        user: userArg,
+        first: z.number().int().min(1).max(100).optional().describe("How many to return (default 25, max 100)."),
+        coin: z.string().optional().describe('Only this coin ("ETH", "xyz:TSLA").'),
+        outcome: z.enum(["open", "filled", "canceled", "rejected", "triggered"]).optional().describe("Only orders that ended this way."),
+      },
+    },
+    async ({ user, first, coin, outcome }) => present(await accountQueries.orderHistory({ user, first, coin, outcome })),
+  );
+
+  server.registerTool(
+    "twap",
+    {
+      title: "TWAP Orders",
+      description:
+        "An address's TWAP orders (a large order the venue works in small slices over minutes or hours): coin, side, size, how much has executed and at what average price, duration, status (activated = running, finished, terminated = canceled, error), plus the latest slice fills. Answers 'how is my TWAP going'.",
+      inputSchema: {
+        user: userArg,
+        first: z.number().int().min(1).max(50).optional().describe("How many TWAPs and slice fills to return (default 10)."),
+      },
+    },
+    async ({ user, first }) => present(await accountQueries.twap({ user, first })),
+  );
+
+  server.registerTool(
+    "fees",
+    {
+      title: "Fee Rates",
+      description:
+        "What an address pays to trade: its perp and spot taker and maker rates, the venue's base rates, its staking and referral discounts, its 14-day volume (taker and maker, by day) and how much more volume reaches the next fee tier. Answers 'what are my fees' / 'how do I pay less'.",
+      inputSchema: { user: userArg },
+    },
+    async ({ user }) => present(await accountQueries.fees({ user })),
   );
 
   // ── Real-time settlement (WebSocket) ───────────────────────────────────────
