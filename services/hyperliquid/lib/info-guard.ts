@@ -3,6 +3,13 @@
 // never touches), so the guard's job is scope + hygiene, not safety-critical
 // filtering: only documented read types pass, request bodies stay small, and
 // `type` is required so arbitrary junk can't be relayed.
+//
+// Every type here was sent to the live `/info` endpoint and answered a read
+// (the 2026-12-14 additions: allPerpMetas, perpDeployAuctionStatus,
+// maxMarketOrderNtls, outcomeMeta, userAbstraction, userRole, extraAgents,
+// twapHistory, webData2, vaultSummaries, leadingVaults, validatorSummaries and
+// the four borrow/lend types). Many take a `dex` field ("xyz", or "ALL_DEXS"
+// for allMids and frontendOpenOrders).
 
 export const ALLOWED_INFO_TYPES = new Set([
   // market data
@@ -17,7 +24,11 @@ export const ALLOWED_INFO_TYPES = new Set([
   "fundingHistory",
   "predictedFundings",
   "perpDexs",
+  "allPerpMetas",
   "perpsAtOpenInterestCap",
+  "perpDeployAuctionStatus",
+  "maxMarketOrderNtls",
+  "outcomeMeta",
   "tokenDetails",
   "spotDeployState",
   "exchangeStatus",
@@ -39,6 +50,11 @@ export const ALLOWED_INFO_TYPES = new Set([
   "subAccounts",
   "activeAssetData",
   "referral",
+  "userAbstraction",
+  "userRole",
+  "extraAgents",
+  "twapHistory",
+  "webData2",
   // vaults + staking
   "vaultDetails",
   "userVaultEquities",
@@ -46,6 +62,14 @@ export const ALLOWED_INFO_TYPES = new Set([
   "delegatorSummary",
   "delegatorHistory",
   "delegatorRewards",
+  "vaultSummaries",
+  "leadingVaults",
+  "validatorSummaries",
+  // borrow / lend
+  "allBorrowLendReserveStates",
+  "borrowLendReserveState",
+  "borrowLendUserState",
+  "userBorrowLendInterest",
 ]);
 
 const MAX_BODY_CHARS = 2_000;

@@ -4,6 +4,8 @@ import { queries, infoRequest, clip, MARKET_SORTS, type HlResult } from "./hyper
 import { guardInfoRequest, ALLOWED_INFO_TYPES } from "./info-guard";
 import { awaitSettlement } from "./watch";
 import { accountQueries, PNL_PERIODS } from "./account";
+import { marketQueries } from "./market";
+import { earnQueries } from "./earn";
 
 function present(result: HlResult) {
   if (!result.ok) {
@@ -174,6 +176,81 @@ export function registerHyperliquidTools(server: Server): void {
     async ({ coin, hoursBack }) => present(await queries.funding({ coin, hoursBack })),
   );
 
+  server.registerTool(
+    "dexes",
+    {
+      title: "Builder Dexes",
+      description:
+        "The builder dexes on Hyperliquid (HIP-3): separate perp books run by third parties that list what the main book does not: stocks (TSLA, NVDA), indices, commodities (gold, oil), FX. For each: name, full name, collateral token, live market count, today's volume and open interest, and its busiest markets. Answers 'can I trade stocks on Hyperliquid' / 'what is xyz' / 'where does gold trade'. Coins there are named \"dex:TICKER\" (xyz:TSLA).",
+      inputSchema: {
+        top: z.number().int().min(1).max(15).optional().describe("Busiest markets to list per dex (default 5)."),
+      },
+    },
+    async ({ top }) => present(await marketQueries.dexes({ top })),
+  );
+
+  server.registerTool(
+    "order_preview",
+    {
+      title: "Order Preview (places nothing)",
+      description:
+        "A pre-trade check for a perp market order. PLACES NOTHING: it reads the live book and the market's rules and does arithmetic; no order is built, signed or sent. Give coin, side and a USD size (and leverage): get the estimated fill price walking the book, slippage against the mid, the size after rounding, margin needed, an estimated liquidation price and how far it is, the estimated fee, the funding cost per day, and flags: below the $10 minimum, above the coin's max leverage, larger than the book's visible depth, market at its open-interest cap, isolated-only, delisted. With `user` it uses that account's leverage setting and fee rate and flags too little collateral. Use it BEFORE proposing a trade.",
+      inputSchema: {
+        coin: z.string().min(1).describe('Perp coin: "ETH", "xyz:TSLA", or bare "TSLA".'),
+        side: z.enum(["long", "short", "buy", "sell"]).describe("long/buy or short/sell."),
+        usd: z.number().positive().describe("Order size in US dollars of position value (not margin)."),
+        leverage: z.number().min(1).max(100).optional().describe("Leverage to assume. Default: the account's setting for this coin when `user` is given, else 1."),
+        user: userArg.optional(),
+      },
+    },
+    async ({ coin, side, usd, leverage, user }) => present(await marketQueries.orderPreview({ coin, side, usd, leverage, user })),
+  );
+
+  server.registerTool(
+    "funding_scan",
+    {
+      title: "Funding Scan",
+      description:
+        "Rank funding across perp markets: the highest (longs pay most) and the lowest (shorts pay most) hourly funding rates, annualized, with volume and open interest, and beside each the venue's PREDICTED next rate on Hyperliquid, Binance and Bybit on an hourly footing. `dex` picks the book (main default, a builder dex, or all); thin markets are left out by `minVolumeUsd` (default $1M today). Answers 'where is funding highest' / 'which shorts get paid'. For one coin's funding history use funding.",
+      inputSchema: {
+        first: z.number().int().min(1).max(50).optional().describe("How many at each end (default 10)."),
+        dex: dexArg,
+        minVolumeUsd: z.number().min(0).optional().describe("Skip markets that traded less than this today (default 1,000,000)."),
+      },
+    },
+    async ({ first, dex, minVolumeUsd }) => present(await marketQueries.fundingScan({ first, dex, minVolumeUsd })),
+  );
+
+  server.registerTool(
+    "trades",
+    {
+      title: "Recent Trades (tape)",
+      description:
+        "The recent public trades of one coin (perp on any dex, spot, or an outcome side): time, taker side (buy lifted the ask, sell hit the bid), price, size and USD value, plus buy and sell volume and the average price over the trades read. Answers 'what just traded' / 'is it mostly buying or selling right now'.",
+      inputSchema: {
+        coin: z.string().min(1).describe(COIN_HELP),
+        first: z.number().int().min(1).max(100).optional().describe("How many trades to list (default 20)."),
+        includeUsers: z.boolean().optional().describe("Also return each trade's buyer and seller address (public on the venue). Default false."),
+      },
+    },
+    async ({ coin, first, includeUsers }) => present(await marketQueries.trades({ coin, first, includeUsers })),
+  );
+
+  server.registerTool(
+    "outcomes",
+    {
+      title: "Outcome Markets",
+      description:
+        "Hyperliquid's outcome (prediction) markets: sports results, rate decisions, price levels by a date. For each market: what is asked (the venue's template fields: teams, date, target price, source), each side (Yes / No, or a team) with its price between 0 and 1, and the coin name to read its book. `query` filters by words (\"arsenal\", \"btc\", \"federal\"). Answers 'what can I bet on' / 'what are the odds on X'. Prices are market prices, not forecasts by this service.",
+      inputSchema: {
+        query: z.string().max(80).optional().describe("Words that must all appear in the market (team, coin, competition, template)."),
+        template: z.string().max(60).optional().describe('Only this template, e.g. "binaryPrice", "priceTouch", "sportsContestWinner".'),
+        first: z.number().int().min(1).max(100).optional().describe("How many markets to return (default 20)."),
+      },
+    },
+    async ({ query, template, first }) => present(await marketQueries.outcomes({ query, template, first })),
+  );
+
   // ── Account / portfolio (the $USER_ADDRESS surface) ────────────────────────
   server.registerTool(
     "portfolio",
@@ -323,6 +400,55 @@ export function registerHyperliquidTools(server: Server): void {
     async ({ user }) => present(await accountQueries.fees({ user })),
   );
 
+  // ── Vaults, staking, borrow/lend ───────────────────────────────────────────
+  const optionalAddress = (what: string) =>
+    z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional()
+      .describe(what);
+
+  server.registerTool(
+    "vaults",
+    {
+      title: "Vaults",
+      description:
+        "Hyperliquid vaults. With no arguments: HLP, the protocol's own vault (APR, value locked, P&L by period). With `vaultAddress`: that vault's detail (leader, APR, value locked, P&L, commission, whether deposits are open). With `user`: the vaults that address has money in, with equity, P&L and lock-up. APR is the venue's figure from past returns, not a promise. The venue offers no list of every vault.",
+      inputSchema: {
+        user: optionalAddress("An address, to see the vaults it has money in ($USER_ADDRESS for the connected user)."),
+        vaultAddress: optionalAddress("A vault's address, for its detail."),
+      },
+    },
+    async ({ user, vaultAddress }) => present(await earnQueries.vaults({ user, vaultAddress })),
+  );
+
+  server.registerTool(
+    "staking",
+    {
+      title: "Staking (HYPE)",
+      description:
+        "HYPE staking: the validators by stake (name, stake, commission, active or jailed, the venue's predicted APR, uptime), and with `user` that address's delegated and undelegated HYPE, each delegation, pending withdrawals and rewards over the last 30 days. Answers 'who can I stake with' / 'how much am I earning from staking'.",
+      inputSchema: {
+        user: optionalAddress("An address, to add its delegations and rewards ($USER_ADDRESS for the connected user)."),
+        first: z.number().int().min(1).max(50).optional().describe("How many validators to list (default 10)."),
+      },
+    },
+    async ({ user, first }) => present(await earnQueries.staking({ user, first })),
+  );
+
+  server.registerTool(
+    "borrow_lend",
+    {
+      title: "Borrow / Lend",
+      description:
+        "Hyperliquid's borrow/lend market: for each token the yearly supply and borrow rates, utilization, totals supplied and borrowed, and its loan-to-value; with `user`, that address's supplied and borrowed balances, health, and interest earned and paid. Answers 'what does USDC earn on Hyperliquid' / 'what am I borrowing'.",
+      inputSchema: {
+        user: optionalAddress("An address, to add its balances and interest ($USER_ADDRESS for the connected user)."),
+      },
+    },
+    async ({ user }) => present(await earnQueries.borrowLend({ user })),
+  );
+
   // ── Real-time settlement (WebSocket) ───────────────────────────────────────
   server.registerTool(
     "await_settlement",
@@ -388,7 +514,7 @@ export function registerHyperliquidTools(server: Server): void {
 export const PRIMARY_TOOL = {
   name: "portfolio",
   description:
-    "Full Hyperliquid account view for an address: perp positions, margin, spot balances, PnL. Other tools: markets, spot_markets, price, orderbook, candles, funding, open_orders, fills, order_status, ledger, await_settlement (live WebSocket settlement watch), info_query (read-only escape hatch).",
+    "Full Hyperliquid account view for an address: perp positions (main book and builder dexes), margin, spot balances, PnL. Other tools: account (the whole account worked out, one call), positions, pnl, markets, dexes (stocks, commodities, FX), spot_markets, price, orderbook, candles, funding, funding_scan, trades, outcomes, order_preview (pre-trade check, places nothing), open_orders, fills, order_status, order_history, twap, ledger, fees, vaults, staking, borrow_lend, await_settlement (live WebSocket settlement watch), info_query (read-only escape hatch).",
   inputSchema: {
     type: "object",
     properties: {
