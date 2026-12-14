@@ -17,7 +17,7 @@ function present(result: HlResult) {
             `Hyperliquid API error (HTTP ${result.status}): ${JSON.stringify(result.data)}` +
             // Measured 2026-12-14: past 1,200 weight a minute the venue answers 429 with body `null`.
             (result.status === 429
-              ? " — the venue's rate limit for this server was reached. Wait about a minute and call again; nothing is wrong with the request."
+              ? " The venue's rate limit for this server was reached. Wait about a minute and call again; nothing is wrong with the request."
               : ""),
         },
       ],
