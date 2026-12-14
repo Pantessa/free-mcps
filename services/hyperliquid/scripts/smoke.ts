@@ -21,23 +21,46 @@ const UNIFIED_USER = process.argv[3] ?? "0x66268791b55e1f5fa585d990326519f101407
 
 let failures = 0;
 
-async function check(name: string, fn: () => Promise<{ pass: boolean; detail: string }>) {
+// Count the venue's rate-limit answers, so a check that failed only because of
+// one is told apart from a check that found something wrong.
+let rateLimited = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+  const res = await realFetch(...args);
+  if (res.status === 429) rateLimited++;
+  return res;
+}) as typeof fetch;
+
+async function attempt(fn: () => Promise<{ pass: boolean; detail: string }>): Promise<{ pass: boolean; detail: string }> {
   try {
-    const { pass, detail } = await fn();
-    console.log(`${pass ? "✅" : "❌"} ${name} — ${detail}`);
-    if (!pass) failures++;
+    return await fn();
   } catch (e) {
-    console.log(`❌ ${name} — threw: ${e instanceof Error ? e.message : String(e)}`);
-    failures++;
+    return { pass: false, detail: `threw: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+async function check(name: string, fn: () => Promise<{ pass: boolean; detail: string }>) {
+  let seen = rateLimited;
+  let r = await attempt(fn);
+  // One retry, and only when the venue answered 429 during the check.
+  if (!r.pass && rateLimited > seen && process.env.SMOKE_NO_PAUSE !== "1") {
+    await cooldown(`"${name}" was rate-limited; one retry`);
+    seen = rateLimited;
+    r = await attempt(fn);
+    if (!r.pass && rateLimited > seen) r = { pass: false, detail: `rate-limited twice (HTTP 429): ${r.detail}` };
+  }
+  console.log(`${r.pass ? "✅" : "❌"} ${name} — ${r.detail}`);
+  if (!r.pass) failures++;
 }
 
 const dig = <T,>(r: { ok: boolean; data: unknown }): T => r.data as T;
 
 // The venue allows 1,200 weight a minute per IP and answers 429 past it
 // (measured 2026-12-14: this script, run without pauses, tripped it two thirds
-// of the way through). The checks run in three groups with a pause between.
-// SMOKE_NO_PAUSE=1 skips the pauses.
+// of the way through; and a very busy account picked from the tape tripped it
+// inside one group). The checks run in three groups with a pause between, and
+// a check that was rate-limited is retried once after another pause.
+// SMOKE_NO_PAUSE=1 skips the pauses and the retry.
 async function cooldown(why: string) {
   if (process.env.SMOKE_NO_PAUSE === "1") return;
   console.log(`⏳ waiting 62s for the venue's rate-limit window (${why})`);
