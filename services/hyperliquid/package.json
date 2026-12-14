@@ -1,8 +1,8 @@
 {
   "name": "hyperliquid-mcp-free",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Hyperliquid as a FREE (non-gated) MCP service: perp + spot markets, orderbooks, funding, per-address portfolio views, and real-time settlement watching over WebSocket. Read-only against the public Hyperliquid API.",
+  "description": "Hyperliquid as a FREE (non-gated) MCP service: every perp market (main book and the builder dexes: stocks, commodities, FX), spot, outcome markets, orderbooks, funding, a whole account in one call, a pre-trade check, and real-time settlement watching over WebSocket. Read-only against the public Hyperliquid API.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

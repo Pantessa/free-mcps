@@ -9,6 +9,7 @@ import {
   infoRequest,
   resolveCoin,
   dexRegistry,
+  dexIsLive,
   perpDexCtxs,
   marketRowsFor,
   marketRow,
@@ -289,7 +290,12 @@ export const marketQueries = {
     const [spot, mainRead, ...reads] = await Promise.all([
       spotSnapshot(opts).catch(() => null),
       perpDexCtxs(MAIN_DEX, opts, SCAN_TTL_MS).catch((): HlResult => ({ ok: false, status: 502, data: null })),
-      ...reg.dexes.map((d) => perpDexCtxs(d.name, opts, SCAN_TTL_MS).catch((): HlResult => ({ ok: false, status: 502, data: null }))),
+      // A dex with every market delisted is not read (weight 20 each): its row says so instead.
+      ...reg.dexes.map((d) =>
+        dexIsLive(d)
+          ? perpDexCtxs(d.name, opts, SCAN_TTL_MS).catch((): HlResult => ({ ok: false, status: 502, data: null }))
+          : Promise.resolve(null),
+      ),
     ]);
     const unread: string[] = [];
     const summarize = (name: string, r: PerpMetaCache | HlResult) => {
@@ -316,13 +322,13 @@ export const marketQueries = {
     const tokenName = (i: number | null): string | null => (i === null ? null : (spot?.tokens.find((t) => t.index === i)?.name ?? `token ${i}`));
     const dexes = reg.dexes
       .map((d, i) => {
-        const s = summarize(d.name, reads[i]!);
-        return {
-          dex: d.name,
-          fullName: d.fullName,
-          collateral: tokenName(d.collateralToken),
-          ...(s ?? { markets: null, delistedMarkets: null, volume24hUsd: null, openInterestUsd: null, topMarkets: [] }),
-        };
+        const read = reads[i];
+        const head = { dex: d.name, fullName: d.fullName, collateral: tokenName(d.collateralToken) };
+        if (read === null || read === undefined) {
+          return { ...head, markets: 0, delistedMarkets: d.universe.length, volume24hUsd: null, openInterestUsd: null, topMarkets: [], status: "Every market on this dex is delisted." };
+        }
+        const s = summarize(d.name, read);
+        return { ...head, ...(s ?? { markets: null, delistedMarkets: null, volume24hUsd: null, openInterestUsd: null, topMarkets: [] }) };
       })
       .sort((a, b) => (b.volume24hUsd ?? -1) - (a.volume24hUsd ?? -1));
     const main = summarize(MAIN_DEX, mainRead);

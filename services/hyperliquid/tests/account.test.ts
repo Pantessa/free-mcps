@@ -7,6 +7,8 @@ import {
   summarizeSeries,
   finalOrderStates,
   finalTwapStates,
+  fundingWindowHours,
+  readRecentFills,
   orderOutcome,
   shapeFees,
   shapeOrder,
@@ -100,7 +102,7 @@ describe("account tool", () => {
     positions: { coin: string }[];
     openOrders: { count: number; first: { coin: string; side: string; triggerPx: string | null }[] } | null;
     recentFills: { coin: string; direction: string; closedPnlUsd: number; fee: string }[] | null;
-    funding7d: { paidUsd: number; receivedUsd: number; netUsd: number; complete: boolean } | null;
+    funding: { paidUsd: number; receivedUsd: number; netUsd: number; complete: boolean } | null;
     fees: { perpTakerRate: string } | null;
     spot: { balances: { coin: string; usdValue: number | null }[]; totalUsd: number; unpriced: string[] } | null;
     unread: string[];
@@ -122,7 +124,7 @@ describe("account tool", () => {
     expect(d.openOrders!.count).toBe(3);
     expect(d.openOrders!.first[1]).toMatchObject({ coin: "ETH", side: "sell", triggerPx: "1900" });
     expect(d.recentFills![1]).toMatchObject({ coin: "ETH", direction: "Close Long", closedPnlUsd: 50, fee: "0.96" });
-    expect(d.funding7d).toMatchObject({ paidUsd: 0.625, receivedUsd: 0.5, netUsd: -0.125, complete: true });
+    expect(d.funding).toMatchObject({ paidUsd: 0.625, receivedUsd: 0.5, netUsd: -0.125, complete: true });
     expect(d.fees!.perpTakerRate).toBe("0.000432");
     expect(d.spot!.unpriced).toEqual(["USDH"]);
     expect(d.unread).toEqual([]);
@@ -139,14 +141,14 @@ describe("account tool", () => {
     delete fx.userAbstraction;
     const d = (await accountQueries.account({ user: USER }, venue.opts)).data as Account;
     expect(d.recentFills).toBeNull();
-    expect(d.funding7d).toBeNull();
+    expect(d.funding).toBeNull();
     expect(d.fees).toBeNull();
     expect(d.pnl).toBeNull();
     expect(d.openOrders).toBeNull();
     expect(d.spot).toBeNull();
     expect(d.value.totalUsd).toBeNull();
     expect(d.value.perpUsd).toBe(13000); // positions were still read
-    expect(d.unread).toEqual(["account mode", "spot balances", "P&L by period", "open orders", "fills", "funding over 7 days", "fee rates"]);
+    expect(d.unread).toEqual(["account mode", "spot balances", "P&L by period", "open orders", "fills", "funding paid and received", "fee rates"]);
   });
 
   it("with the main book unread, no margin figure is invented", async () => {
@@ -184,8 +186,8 @@ describe("account tool", () => {
     const all = Array.from({ length: 700 }, (_, i) => ({ time: base + i, delta: { type: "funding", coin: "BTC", usdc: "-1", szi: "1", fundingRate: "0.0000125" } }));
     // As the venue does: rows at or after startTime, oldest first, 500 at most.
     fx.userFunding = (b: Body) => all.filter((r) => r.time >= Number(b.startTime)).slice(0, 500);
-    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding7d: { payments: number; paidUsd: number; complete: boolean } };
-    expect(d.funding7d).toMatchObject({ payments: 700, paidUsd: 700, complete: true });
+    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding: { payments: number; paidUsd: number; complete: boolean } };
+    expect(d.funding).toMatchObject({ payments: 700, paidUsd: 700, complete: true });
     expect(venue.requests.filter((q) => q.type === "userFunding")).toHaveLength(2);
   });
 
@@ -195,9 +197,44 @@ describe("account tool", () => {
       const start = Math.max(Number(b.startTime), base);
       return Array.from({ length: 500 }, (_, k) => ({ time: start + k, delta: { coin: "BTC", usdc: "1" } }));
     };
-    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding7d: { complete: boolean; note: string; toTime: number } };
-    expect(d.funding7d.complete).toBe(false);
-    expect(d.funding7d.note).toContain("OLDEST");
+    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding: { complete: boolean; note: string; toTime: number } };
+    expect(d.funding.complete).toBe(false);
+    expect(d.funding.note).toContain("OLDEST");
+  });
+});
+
+describe("reading inside the venue's rate limit", () => {
+  it("shrinks the funding window as positions grow, so the newest hours are read whole", () => {
+    expect(fundingWindowHours(0)).toBe(168);
+    expect(fundingWindowHours(3)).toBe(168);
+    expect(fundingWindowHours(6)).toBe(150);
+    expect(fundingWindowHours(42)).toBe(21);
+    expect(fundingWindowHours(5000)).toBe(1);
+  });
+
+  it("the account tool says when funding covers less than 7 days", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ type: "oneWay", position: { coin: `C${i}`, szi: "1", positionValue: "10" } }));
+    fx.clearinghouseState = (b: Body) => (b.dex === undefined ? { marginSummary: { accountValue: "300" }, withdrawable: "1", assetPositions: many } : { assetPositions: [] });
+    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding: { note: string } };
+    expect(d.funding.note).toContain("last 30 hours");
+    const sent = venue.requests.find((q) => q.type === "userFunding") as { startTime: number; endTime: number };
+    expect(Math.round((sent.endTime - sent.startTime) / 3_600_000)).toBe(30);
+  });
+
+  it("reads the last day of fills first and only falls back when the day was quiet", async () => {
+    const f = (time: number) => ({ coin: "ETH", px: "1", sz: "1", time });
+    fx.userFillsByTime = [f(1), f(5), f(3), f(2), f(4)];
+    const busy = await readRecentFills(USER, venue.opts);
+    expect(busy!.map((x) => x.time)).toEqual([5, 4, 3, 2, 1]); // newest first
+    expect(venue.requests.some((q) => q.type === "userFills")).toBe(false);
+    fx.userFillsByTime = [f(9)];
+    fx.userFills = [f(9), f(8)];
+    const quiet = await readRecentFills(USER, venue.opts);
+    expect(quiet!.map((x) => x.time)).toEqual([9, 8]);
+    delete fx.userFills;
+    expect((await readRecentFills(USER, venue.opts))!.map((x) => x.time)).toEqual([9]); // the day read still stands
+    delete fx.userFillsByTime;
+    expect(await readRecentFills(USER, venue.opts)).toBeNull();
   });
 });
 

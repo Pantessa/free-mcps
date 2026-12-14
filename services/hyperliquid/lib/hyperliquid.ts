@@ -261,6 +261,9 @@ export async function dexRegistry(opts?: HlOpts): Promise<{ ok: boolean; dexes: 
   return { ok: true, dexes };
 }
 
+/** Does the dex list at least one market that is not delisted? */
+export const dexIsLive = (d: DexEntry): boolean => d.universe.some((a) => !a.isDelisted);
+
 /** "xyz:TSLA" -> "xyz"; "BTC" -> "main". */
 export const dexOfCoin = (coin: string): string => (coin.includes(":") ? coin.split(":")[0]! : MAIN_DEX);
 /** "xyz:TSLA" -> "TSLA"; "BTC" -> "BTC". */
@@ -601,7 +604,9 @@ export async function marketRowsFor(
   else {
     const reg = await dexRegistry(opts);
     if (want === "all") {
-      names = [MAIN_DEX, ...reg.dexes.map((d) => d.name)];
+      // A dex whose every market is delisted has nothing to list: not read
+      // (each read weighs 20 of the venue's 1,200 a minute; 6 of 10 were empty on 2026-12-14).
+      names = [MAIN_DEX, ...reg.dexes.filter(dexIsLive).map((d) => d.name)];
       if (!reg.ok) names = [MAIN_DEX];
     } else {
       const known = reg.dexes.find((d) => d.name.toLowerCase() === want);

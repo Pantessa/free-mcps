@@ -221,6 +221,15 @@ describe("dexes", () => {
     expect(d.main.markets).toBe(3);
   });
 
+  it("says a dex is all delisted without reading it", async () => {
+    fx.perpDexs = [null, { name: "xyz", fullName: "XYZ" }, { name: "io", fullName: "EntropyIO" }, { name: "gone", fullName: "Gone" }];
+    fx.allPerpMetas = [...(baseFixtures().allPerpMetas as unknown[]), { universe: [{ name: "gone:X", szDecimals: 1, maxLeverage: 3, isDelisted: true }], marginTables: [], collateralToken: 0 }];
+    const d = (await marketQueries.dexes({}, venue.opts)).data as { dexes: { dex: string; markets: number; volume24hUsd: number | null; status?: string }[]; unread?: string[] };
+    expect(d.dexes.find((x) => x.dex === "gone")).toMatchObject({ markets: 0, volume24hUsd: null, status: "Every market on this dex is delisted." });
+    expect(d.unread).toBeUndefined();
+    expect(venue.requests.some((q) => q.type === "metaAndAssetCtxs" && q.dex === "gone")).toBe(false);
+  });
+
   it("names a dex it could not read rather than showing zeros", async () => {
     fx.metaAndAssetCtxs = (b: Body) => (b.dex === "io" ? undefined : (baseFixtures().metaAndAssetCtxs as (b: Body) => unknown)(b));
     const d = (await marketQueries.dexes({}, venue.opts)).data as { dexes: { dex: string; markets: number | null; volume24hUsd: number | null }[]; unread: string[] };

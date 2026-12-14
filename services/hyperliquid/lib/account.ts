@@ -242,6 +242,8 @@ export interface FundingSummary {
   byCoin: { coin: string; netUsd: number; paidUsd: number; receivedUsd: number }[];
   fromTime: number;
   toTime: number;
+  /** Hours the sums cover. 168 (7 days) unless the account pays too many rows for that. */
+  windowHours: number;
   /** false when the page cap was hit: the window is covered only up to `toTime`. */
   complete: boolean;
   note?: string;
@@ -277,6 +279,7 @@ export function summarizeFunding(rows: FundingRow[], fromTime: number, toTime: n
     byCoin: byCoin.slice(0, 15),
     fromTime,
     toTime,
+    windowHours: Math.round(((toTime - fromTime) / 3_600_000) * 10) / 10,
     complete,
     ...(complete
       ? {}
@@ -285,7 +288,20 @@ export function summarizeFunding(rows: FundingRow[], fromTime: number, toTime: n
 }
 
 const FUNDING_PAGE = 500;
-const FUNDING_MAX_PAGES = 4;
+const FUNDING_MAX_PAGES = 2;
+const WEEK_HOURS = 168;
+
+/**
+ * How many hours of funding fit in one call. Funding is paid hourly per open
+ * position, so an account with N positions writes about N rows an hour, and
+ * the venue charges rate-limit weight per 20 rows returned (docs, "Rate
+ * limits"). Seven days when that is at most ~900 rows; fewer hours otherwise,
+ * so that the window read is the NEWEST one and is read whole.
+ */
+export function fundingWindowHours(openPositions: number): number {
+  if (openPositions <= 0) return WEEK_HOURS;
+  return Math.max(1, Math.min(WEEK_HOURS, Math.floor(900 / openPositions)));
+}
 
 /**
  * `userFunding` answers at most 500 rows, OLDEST first (measured 2026-12-14:
@@ -326,6 +342,21 @@ export async function readFunding(
   }
   const toTime = complete ? end : (rows.at(-1)?.time ?? end);
   return { ok: true, summary: summarizeFunding(rows, sinceMs, toTime, complete) };
+}
+
+/**
+ * The latest fills without paying for 2,000 rows. `userFills` answers the
+ * newest 2,000 and the venue charges weight per 20 rows, so the last day is
+ * read first (`userFillsByTime`); only a quiet day falls back to `userFills`.
+ * Newest first either way. null = could not be read.
+ */
+export async function readRecentFills(user: string, opts?: HlOpts, want = 5): Promise<RawFill[] | null> {
+  const newestFirst = (rows: RawFill[]) => [...rows].sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+  const day = await softRead({ type: "userFillsByTime", user, startTime: Date.now() - 24 * 3_600_000 }, opts);
+  if (day.ok && Array.isArray(day.data) && (day.data as RawFill[]).length >= want) return newestFirst(day.data as RawFill[]);
+  const all = await softRead({ type: "userFills", user }, opts);
+  if (all.ok && Array.isArray(all.data)) return newestFirst(all.data as RawFill[]);
+  return day.ok && Array.isArray(day.data) ? newestFirst(day.data as RawFill[]) : null;
 }
 
 // ── Fees ─────────────────────────────────────────────────────────────────────
@@ -629,20 +660,23 @@ export const accountQueries = {
   /**
    * The whole account in one call. Fail-soft per part: a part that could not
    * be read is null (or empty) AND named in `unread[]`, never silently zero.
-   * Cost: about 170 of the 1,200/min weight (12 state reads at 2, seven reads
-   * at 20, funding pages at 20 each).
+   * Cost against the venue's 1,200-weight-a-minute limit: about 130 for a
+   * quiet account, up to about 300 for a very busy one (fills and funding are
+   * charged per 20 rows returned, which is why both are read in bounded windows).
    */
   account: async (args: { user: string }, opts?: HlOpts): Promise<HlResult> => {
     const user = args.user;
-    const weekAgo = Date.now() - 7 * 24 * 3_600_000;
-    const [stateSet, spot, series, mode, orders, fills, funding, fees, mids, spotMeta] = await Promise.all([
-      allStates(user, opts),
+    // Positions first: how many there are decides how much funding fits in one call.
+    const stateSet = await allStates(user, opts);
+    const openPositions = stateSet.states.reduce((a, st) => a + (st.state.assetPositions ?? []).length, 0);
+    const fundingHours = fundingWindowHours(openPositions);
+    const [spot, series, mode, orders, fills, funding, fees, mids, spotMeta] = await Promise.all([
       softRead({ type: "spotClearinghouseState", user }, opts),
       softRead({ type: "portfolio", user }, opts),
       softRead({ type: "userAbstraction", user }, opts),
       softRead({ type: "frontendOpenOrders", user, dex: "ALL_DEXS" }, opts),
-      softRead({ type: "userFills", user }, opts),
-      readFunding(user, weekAgo, opts).catch(() => ({ ok: false as const })),
+      readRecentFills(user, opts),
+      readFunding(user, Date.now() - fundingHours * 3_600_000, opts).catch(() => ({ ok: false as const })),
       softRead({ type: "userFees", user }, opts),
       softRead({ type: "allMids" }, opts),
       spotSnapshot(opts).catch(() => null),
@@ -722,10 +756,10 @@ export const accountQueries = {
     } else unread.push("open orders");
 
     let recentFills: ReturnType<typeof shapeFill>[] | null = null;
-    if (fills.ok && Array.isArray(fills.data)) recentFills = (fills.data as RawFill[]).slice(0, 5).map(shapeFill);
+    if (fills) recentFills = fills.slice(0, 5).map(shapeFill);
     else unread.push("fills");
 
-    if (!funding.ok) unread.push("funding over 7 days");
+    if (!funding.ok) unread.push("funding paid and received");
     if (!fees.ok || !fees.data) unread.push("fee rates");
 
     return {
@@ -759,7 +793,16 @@ export const accountQueries = {
         dexes,
         openOrders,
         recentFills,
-        funding7d: funding.ok ? funding.summary : null,
+        // Funding over the last 7 days. For an account with many positions the
+        // window is shorter (see `windowHours`): the newest hours that fit one call.
+        funding: funding.ok
+          ? {
+              ...funding.summary,
+              ...(fundingHours < WEEK_HOURS && !funding.summary.note
+                ? { note: `With ${openPositions} open positions, 7 days of funding is too many rows for one call: this is the last ${fundingHours} hours. Each position's fundingPaidSinceOpenUsd covers its whole life.` }
+                : {}),
+            }
+          : null,
         fees: fees.ok && fees.data ? shapeFeeRates(fees.data as RawUserFees) : null,
         spot: spotOut,
         unread,

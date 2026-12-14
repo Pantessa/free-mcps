@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { queries, resolveCoin, clearMetaCaches, dexRegistry } from "@/lib/hyperliquid";
-import { baseFixtures, mockVenue, USER, MAIN_META, MAIN_CTXS, type Fixtures, type Body } from "./fixtures";
+import { baseFixtures, mockVenue, USER, MAIN_META, MAIN_CTXS, XYZ_META, IO_META, PERP_DEXS, type Fixtures, type Body } from "./fixtures";
 
 let fx: Fixtures;
 let venue: ReturnType<typeof mockVenue>;
@@ -99,6 +99,14 @@ describe("markets: dex and sort", () => {
     const r = await queries.perpMarkets({ dex: "all", first: 3 }, venue.opts);
     expect(coins(r)).toEqual(["BTC", "ETH", "xyz:NVDA"]);
     expect((r.data as { dexes: string[] }).dexes).toEqual(["main", "xyz", "io"]);
+  });
+
+  it("dex=all does not spend a read on a dex with every market delisted", async () => {
+    fx.perpDexs = [...PERP_DEXS, { name: "gone", fullName: "Gone" }];
+    fx.allPerpMetas = [MAIN_META, XYZ_META, IO_META, { universe: [{ name: "gone:X", szDecimals: 1, maxLeverage: 3, isDelisted: true }], marginTables: [], collateralToken: 0 }];
+    const r = await queries.perpMarkets({ dex: "all" }, venue.opts);
+    expect((r.data as { dexes: string[] }).dexes).toEqual(["main", "xyz", "io"]);
+    expect(venue.requests.some((q) => q.type === "metaAndAssetCtxs" && q.dex === "gone")).toBe(false);
   });
 
   it("sorts by gainers, losers, funding and open interest", async () => {
