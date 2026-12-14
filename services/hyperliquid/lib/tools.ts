@@ -1,11 +1,17 @@
 import { z } from "zod";
 import type { createMcpHandler } from "mcp-handler";
-import { queries, infoRequest, clip, MARKET_SORTS, type HlResult } from "./hyperliquid";
+import { queries, infoRequest, clip, MARKET_SORTS, rateLimitedWithin, RATE_LIMIT_HELP, type HlResult } from "./hyperliquid";
 import { guardInfoRequest, ALLOWED_INFO_TYPES } from "./info-guard";
 import { awaitSettlement } from "./watch";
 import { accountQueries, PNL_PERIODS } from "./account";
 import { marketQueries } from "./market";
 import { earnQueries } from "./earn";
+
+/** The words for a failed read. A failure during or just after a 429 from the venue says so. */
+export function describeError(result: HlResult): string {
+  const base = `Hyperliquid API error (HTTP ${result.status}): ${JSON.stringify(result.data)}`;
+  return result.status === 429 || rateLimitedWithin(5_000) ? `${base} ${RATE_LIMIT_HELP}` : base;
+}
 
 function present(result: HlResult) {
   if (!result.ok) {
@@ -13,12 +19,7 @@ function present(result: HlResult) {
       content: [
         {
           type: "text" as const,
-          text:
-            `Hyperliquid API error (HTTP ${result.status}): ${JSON.stringify(result.data)}` +
-            // Measured 2026-12-14: past 1,200 weight a minute the venue answers 429 with body `null`.
-            (result.status === 429
-              ? " The venue's rate limit for this server was reached. Wait about a minute and call again; nothing is wrong with the request."
-              : ""),
+          text: describeError(result),
         },
       ],
       isError: true,

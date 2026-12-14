@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { registerHyperliquidTools, PRIMARY_TOOL } from "@/lib/tools";
+import { registerHyperliquidTools, PRIMARY_TOOL, describeError } from "@/lib/tools";
+import { infoRequest, clearMetaCaches } from "@/lib/hyperliquid";
+import { earnQueries } from "@/lib/earn";
 import { TOOL_CATALOG, SERVICE_VERSION } from "@/lib/catalog";
 import pkg from "../package.json";
 
@@ -67,5 +69,27 @@ describe("tool surface", () => {
   it("the version is 0.2.0 in the package and the catalog", () => {
     expect(pkg.version).toBe("0.2.0");
     expect(SERVICE_VERSION).toBe("0.2.0");
+  });
+});
+
+describe("a rate-limited read says so", () => {
+  const answering = (status: number) => ({ fetchImpl: (async () => new Response("null", { status })) as unknown as typeof fetch });
+
+  it("a plain failure carries no rate-limit words", async () => {
+    clearMetaCaches();
+    const r = await earnQueries.vaults({}, answering(500));
+    expect(r.ok).toBe(false);
+    expect(describeError(r)).not.toContain("rate limit");
+  });
+
+  it("a 429 from the venue is explained, even when the tool's own error has other words", async () => {
+    clearMetaCaches();
+    const direct = await infoRequest({ type: "meta" }, answering(429));
+    expect(describeError(direct)).toContain("rate limit");
+    const vault = await earnQueries.vaults({}, answering(429)); // answers "The HLP vault could not be read."
+    expect(vault.ok).toBe(false);
+    expect(describeError(vault)).toContain("The HLP vault could not be read.");
+    expect(describeError(vault)).toContain("Wait about a minute");
+    clearMetaCaches();
   });
 });

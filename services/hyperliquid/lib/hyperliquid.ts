@@ -74,6 +74,7 @@ export async function infoRequest(
     cache: "no-store",
   });
 
+  if (res.status === 429) lastRateLimitedAt = Date.now();
   const text = await res.text();
   let parsed: unknown;
   try {
@@ -83,6 +84,15 @@ export async function infoRequest(
   }
   return { ok: res.ok, status: res.status, data: parsed };
 }
+
+// When the venue last answered 429 (past 1,200 weight a minute per IP it
+// answers 429 with body `null`; measured 2026-12-14). A tool that failed just
+// after one says so, whatever words its own error carries: a rate-limited
+// read otherwise looks like "could not be read" or "unknown".
+let lastRateLimitedAt = 0;
+export const rateLimitedWithin = (ms: number): boolean => lastRateLimitedAt > 0 && Date.now() - lastRateLimitedAt <= ms;
+export const RATE_LIMIT_HELP =
+  "The venue's rate limit for this server was reached moments ago, which is the likely cause. Wait about a minute and call again; nothing is wrong with the request.";
 
 // ── API shapes (fields verified against the live API, 2026-07-06) ───────────
 
@@ -169,6 +179,7 @@ export const MAIN_DEX = "main";
 
 /** Test seam: drop the per-instance meta caches. */
 export function clearMetaCaches(): void {
+  lastRateLimitedAt = 0;
   ctxCache.clear();
   spotCache = null;
   registryCache = null;
