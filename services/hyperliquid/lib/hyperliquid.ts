@@ -38,6 +38,29 @@ export function clip(data: unknown): unknown {
   };
 }
 
+/**
+ * Room left under the response clip, in characters, for rows this version
+ * ADDS to an answer that 0.1.0 already gave. An answer that fit in 0.1.0 must
+ * not turn into a clipped `preview` string because builder-dex rows were
+ * added to it: the added rows are cut to this room instead, and the answer
+ * says how many were left out.
+ */
+const ADDED_ROWS_MARGIN = 600;
+export function roomFor(base: unknown): number {
+  return MAX_RESPONSE_CHARS - ADDED_ROWS_MARGIN - JSON.stringify(base).length;
+}
+
+/** The leading rows that fit in `room` characters of JSON (each row costs its length plus a comma). */
+export function rowsThatFit<T>(rows: T[], room: number): T[] {
+  let used = 0;
+  let i = 0;
+  for (; i < rows.length; i++) {
+    used += JSON.stringify(rows[i]).length + 1;
+    if (used > room) break;
+  }
+  return rows.slice(0, i);
+}
+
 /** POST a request to the Hyperliquid `/info` endpoint. No auth, no key. */
 export async function infoRequest(
   body: Record<string, unknown>,
@@ -988,6 +1011,31 @@ export const queries = {
     const active = builder.states.filter(
       (d) => (d.state.assetPositions ?? []).length > 0 || Number(d.state.marginSummary?.accountValue ?? 0) !== 0,
     );
+    // Builder-dex positions are new in 0.2.0. They are listed only as far as
+    // the answer stays readable: what 0.1.0 returned is never pushed out.
+    const mainPositions = (perpState.assetPositions ?? []).map((p) => p.position);
+    const builderDexes = active.map((d) => ({
+      dex: d.dex,
+      accountValueUsd: d.state.marginSummary?.accountValue ?? null,
+      totalMarginUsedUsd: d.state.marginSummary?.totalMarginUsed ?? null,
+      totalNotionalUsd: d.state.marginSummary?.totalNtlPos ?? null,
+      withdrawableUsd: d.state.withdrawable ?? null,
+      positionCount: (d.state.assetPositions ?? []).length,
+      positions: [] as RawPosition[],
+    }));
+    let builderLeftOut = 0;
+    {
+      const spotBalances = spot.ok ? (spot.data as { balances?: unknown[] })?.balances ?? [] : [];
+      let room = roomFor({ mainPositions, spotBalances, builderDexes, pnl });
+      active.forEach((d, i) => {
+        const all = (d.state.assetPositions ?? []).map((p) => p.position);
+        const kept = rowsThatFit(all, room);
+        room -= JSON.stringify(kept).length;
+        builderDexes[i]!.positions = kept;
+        builderLeftOut += all.length - kept.length;
+      });
+    }
+
     return {
       ok: true,
       status: 200,
@@ -1006,18 +1054,16 @@ export const queries = {
                   "This account keeps its perp collateral in SPOT USDC, so `withdrawableUsd` reads ~0 while the account is funded. Size trades against `availableToTradeUsd`.",
               }
             : {}),
-          positions: (perpState.assetPositions ?? []).map((p) => p.position),
+          positions: mainPositions,
           // Builder dexes (HIP-3: stocks, commodities, FX). Only the dexes
           // this account holds something on. `positions` above stays the main
           // book's list; these are the same raw venue objects, per dex.
-          dexes: active.map((d) => ({
-            dex: d.dex,
-            accountValueUsd: d.state.marginSummary?.accountValue ?? null,
-            totalMarginUsedUsd: d.state.marginSummary?.totalMarginUsed ?? null,
-            totalNotionalUsd: d.state.marginSummary?.totalNtlPos ?? null,
-            withdrawableUsd: d.state.withdrawable ?? null,
-            positions: (d.state.assetPositions ?? []).map((p) => p.position),
-          })),
+          dexes: builderDexes,
+          ...(builderLeftOut > 0
+            ? {
+                dexesNote: `${builderLeftOut} builder-dex positions are not listed here, to keep this answer inside its size limit. Each dex's totals and positionCount still count them. The positions tool lists every one.`,
+              }
+            : {}),
           ...(builder.unread.length > 0 ? { dexesUnread: builder.unread } : {}),
         },
         spot: {
@@ -1042,11 +1088,25 @@ export const queries = {
       if (!r.ok) return r;
       note = "Main book only: the all-dex read failed, so orders on builder dexes (xyz and others) are not in this list.";
     }
-    const orders = (r.data as Record<string, unknown>[]) ?? [];
+    const all = (r.data as Record<string, unknown>[]) ?? [];
+    // Main-book and spot orders first, in the venue's order, exactly as 0.1.0
+    // listed them; builder-dex orders after, as far as the answer stays readable.
+    const isBuilder = (o: Record<string, unknown>) => String(o.coin ?? "").includes(":");
+    const main = all.filter((o) => !isBuilder(o));
+    const builder = all.filter(isBuilder);
+    const kept = rowsThatFit(builder, roomFor({ user: args.user, count: all.length, orders: main }));
+    const leftOut = builder.length - kept.length;
+    if (leftOut > 0) {
+      const byDex: Record<string, number> = {};
+      for (const o of builder.slice(kept.length)) byDex[dexOfCoin(String(o.coin))] = (byDex[dexOfCoin(String(o.coin))] ?? 0) + 1;
+      const where = Object.entries(byDex).map(([d, c]) => `${c} on ${d}`).join(", ");
+      const more = `${leftOut} builder-dex orders are not listed here (${where}), to keep this answer inside its size limit. \`count\` is the full total. Read one dex with info_query {"type":"frontendOpenOrders","user":"…","dex":"xyz"}.`;
+      note = note ? `${note} ${more}` : more;
+    }
     return {
       ok: true,
       status: 200,
-      data: { user: args.user, count: orders.length, orders, ...(note ? { note } : {}) },
+      data: { user: args.user, count: all.length, orders: [...main, ...kept], ...(leftOut > 0 ? { notListed: leftOut } : {}), ...(note ? { note } : {}) },
     };
   },
 

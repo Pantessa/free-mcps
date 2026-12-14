@@ -396,3 +396,42 @@ describe("twap", () => {
     expect(d.recentSliceFills).toHaveLength(2);
   });
 });
+
+describe("an account with more positions than fit one answer", () => {
+  const many = Array.from({ length: 150 }, (_, i) => ({
+    type: "oneWay",
+    position: { coin: `xyz:S${i}`, szi: "1.0", leverage: { type: "cross", value: 5 }, entryPx: "100.0", positionValue: String(100 + i), unrealizedPnl: "0.0", returnOnEquity: "0.0", liquidationPx: null, marginUsed: "20.0", maxLeverage: 10, cumFunding: { allTime: "0.0", sinceOpen: "0.0", sinceChange: "0.0" } },
+  }));
+  beforeEach(() => {
+    fx.clearinghouseState = (b: Body) =>
+      b.dex === "xyz" ? { marginSummary: { accountValue: "4000" }, withdrawable: "1", assetPositions: many } : { marginSummary: { accountValue: "0" }, withdrawable: "0", assetPositions: [] };
+  });
+
+  it("positions lists the largest that fit and counts the rest", async () => {
+    const d = (await accountQueries.positions({ user: USER }, venue.opts)).data as { count: number; positions: { coin: string }[]; positionsNotListed: number; positionsNote: string; totals: { notionalUsd: number } };
+    expect(JSON.stringify(d).length).toBeLessThanOrEqual(24_000);
+    expect(d.count).toBe(150);
+    expect(d.positions[0]!.coin).toBe("xyz:S149"); // the largest by value
+    expect(d.positions.length + d.positionsNotListed).toBe(150);
+    expect(d.positionsNotListed).toBeGreaterThan(0);
+    expect(d.totals.notionalUsd).toBe(many.reduce((a, p) => a + Number(p.position.positionValue), 0)); // totals cover all 150
+    expect(d.positionsNote).toContain("smaller positions are not listed");
+  });
+
+  it("account stays an object, with every other part intact", async () => {
+    const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { positionCount: number; positions: unknown[]; positionsNotListed: number; fees: unknown; spot: unknown; unread: string[] };
+    expect(JSON.stringify(d).length).toBeLessThanOrEqual(24_000);
+    expect(d.positionCount).toBe(150);
+    expect(d.positions.length + d.positionsNotListed).toBe(150);
+    expect(d.fees).not.toBeNull();
+    expect(d.spot).not.toBeNull();
+  });
+
+  it("a normal account gets every position and no note", async () => {
+    fx = baseFixtures();
+    venue = mockVenue(fx);
+    const d = (await accountQueries.positions({ user: USER }, venue.opts)).data as { count: number; positions: unknown[]; positionsNotListed?: number };
+    expect(d.positions).toHaveLength(d.count);
+    expect(d.positionsNotListed).toBeUndefined();
+  });
+});

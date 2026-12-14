@@ -13,6 +13,8 @@ import {
   freeSpotUsdc,
   spotBacksPerps,
   dexOfCoin,
+  roomFor,
+  rowsThatFit,
   MAIN_DEX,
   type ClearinghouseState,
   type DexState,
@@ -635,6 +637,21 @@ export function finalTwapStates(rows: Twap[]): Twap[] {
 const softRead = (body: Record<string, unknown>, opts?: HlOpts): Promise<HlResult> =>
   infoRequest(body, opts).catch((): HlResult => ({ ok: false, status: 502, data: null }));
 
+/**
+ * The positions that fit one answer. An account with more positions than fit
+ * (about 60) gets its largest by value, and a count of the rest, instead of a
+ * clipped string nobody can parse.
+ */
+export function fitPositions(positions: EnrichedPosition[], rest: unknown): { listed: EnrichedPosition[]; notListed: number } {
+  const room = roomFor(rest);
+  if (rowsThatFit(positions, room).length === positions.length) return { listed: positions, notListed: 0 };
+  const bySize = [...positions].sort((a, b) => Math.abs(b.valueUsd ?? 0) - Math.abs(a.valueUsd ?? 0));
+  const listed = rowsThatFit(bySize, room);
+  return { listed, notListed: positions.length - listed.length };
+}
+const notListedNote = (n: number) =>
+  `${n} smaller positions are not listed, to keep this answer inside its size limit: the largest by value are. Totals and counts include all of them. Pass coin to the positions tool to read one.`;
+
 export const accountQueries = {
   /** Only the enriched positions, every dex. 12 reads of weight 2. */
   positions: async (args: { user: string; coin?: string }, opts?: HlOpts): Promise<HlResult> => {
@@ -645,21 +662,26 @@ export const accountQueries = {
       const want = args.coin.trim().toUpperCase();
       positions = positions.filter((p) => p.coin.toUpperCase() === want || p.coin.toUpperCase().endsWith(`:${want}`));
     }
+    const rest = {
+      totals: {
+        notionalUsd: r2(sum(positions.map((p) => p.valueUsd))),
+        unrealizedPnlUsd: r2(sum(positions.map((p) => p.unrealizedPnlUsd))),
+        marginUsedUsd: r2(sum(positions.map((p) => p.marginUsedUsd))),
+        fundingPaidSinceOpenUsd: r2(sum(positions.map((p) => p.fundingPaidSinceOpenUsd))),
+      },
+      dexes: states.filter((s) => s.dex === MAIN_DEX || holdsSomething(s)).map(summarizeDex),
+      ...(unread.length > 0 ? { unread, note: `Could not read: ${unread.join(", ")}. Positions there, if any, are missing.` } : {}),
+    };
+    const fit = fitPositions(positions, { user: args.user, ...rest });
     return {
       ok: true,
       status: 200,
       data: {
         user: args.user,
         count: positions.length,
-        positions,
-        totals: {
-          notionalUsd: r2(sum(positions.map((p) => p.valueUsd))),
-          unrealizedPnlUsd: r2(sum(positions.map((p) => p.unrealizedPnlUsd))),
-          marginUsedUsd: r2(sum(positions.map((p) => p.marginUsedUsd))),
-          fundingPaidSinceOpenUsd: r2(sum(positions.map((p) => p.fundingPaidSinceOpenUsd))),
-        },
-        dexes: states.filter((s) => s.dex === MAIN_DEX || holdsSomething(s)).map(summarizeDex),
-        ...(unread.length > 0 ? { unread, note: `Could not read: ${unread.join(", ")}. Positions there, if any, are missing.` } : {}),
+        positions: fit.listed,
+        ...(fit.notListed > 0 ? { positionsNotListed: fit.notListed, positionsNote: notListedNote(fit.notListed) } : {}),
+        ...rest,
       },
     };
   },
@@ -769,10 +791,7 @@ export const accountQueries = {
     if (!funding.ok) unread.push("funding paid and received");
     if (!fees.ok || !fees.data) unread.push("fee rates");
 
-    return {
-      ok: true,
-      status: 200,
-      data: {
+    const data: Record<string, unknown> = {
         user,
         accountMode,
         value: {
@@ -798,7 +817,7 @@ export const accountQueries = {
         unrealizedPnlUsd: r2(unrealized),
         pnl,
         positionCount: positions.length,
-        positions,
+        positions: [] as EnrichedPosition[],
         dexes,
         openOrders,
         recentFills,
@@ -819,8 +838,15 @@ export const accountQueries = {
         ...(unread.length === 0 && positions.length === 0 && !totalValue && !perpValue && (spotOut?.balances.length ?? 0) === 0 && (recentFills?.length ?? 0) === 0 && (openOrders?.count ?? 0) === 0
           ? { noAccount: true, noAccountNote: "This address holds nothing on Hyperliquid and has no fills or orders: the zeros above are what the venue returned for an address it has no account for." }
           : {}),
-      },
     };
+    // Positions go in last, as many as fit: the rest of the answer is never pushed out.
+    const fit = fitPositions(positions, data);
+    data.positions = fit.listed;
+    if (fit.notListed > 0) {
+      data.positionsNotListed = fit.notListed;
+      data.positionsNote = notListedNote(fit.notListed);
+    }
+    return { ok: true, status: 200, data };
   },
 
   /** Account value and P&L over a period, at most 60 points, with the summary figures. */

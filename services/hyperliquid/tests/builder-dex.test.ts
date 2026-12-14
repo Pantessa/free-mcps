@@ -268,3 +268,54 @@ describe("portfolio and open orders across dexes", () => {
     expect(d.note).toContain("Main book only");
   });
 });
+
+describe("builder-dex rows never push a 0.1.0 answer past the size limit", () => {
+  const pos = (coin: string) => ({ type: "oneWay", position: { coin, szi: "1.0", leverage: { type: "cross", value: 5 }, entryPx: "100.0", positionValue: "100.0", unrealizedPnl: "0.0", returnOnEquity: "0.0", liquidationPx: null, marginUsed: "20.0", maxLeverage: 10, cumFunding: { allTime: "0.0", sinceOpen: "0.0", sinceChange: "0.0" } } });
+
+  it("portfolio lists the builder positions that fit and counts the rest", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => pos(`xyz:S${i}`));
+    fx.clearinghouseState = (b: Body) =>
+      b.dex === undefined
+        ? { marginSummary: { accountValue: "50" }, withdrawable: "50", assetPositions: [pos("ETH")] }
+        : b.dex === "xyz"
+          ? { marginSummary: { accountValue: "4000" }, withdrawable: "1", assetPositions: many }
+          : { assetPositions: [] };
+    const r = await queries.portfolio({ user: USER }, venue.opts);
+    const d = r.data as { perp: { positions: { coin: string }[]; dexes: { dex: string; positionCount: number; positions: unknown[] }[]; dexesNote: string } };
+    expect(JSON.stringify(d).length).toBeLessThanOrEqual(24_000); // it is still an object, not a clipped preview
+    expect(d.perp.positions.map((p) => p.coin)).toEqual(["ETH"]);
+    const xyz = d.perp.dexes.find((x) => x.dex === "xyz")!;
+    expect(xyz.positionCount).toBe(200);
+    expect(xyz.positions.length).toBeGreaterThan(20);
+    expect(xyz.positions.length).toBeLessThan(200);
+    expect(d.perp.dexesNote).toContain(`${200 - xyz.positions.length} builder-dex positions are not listed`);
+  });
+
+  it("portfolio says nothing extra when everything fits", async () => {
+    const d = (await queries.portfolio({ user: USER }, venue.opts)).data as { perp: { dexes: { positionCount: number; positions: unknown[] }[]; dexesNote?: string } };
+    expect(d.perp.dexesNote).toBeUndefined();
+    for (const x of d.perp.dexes) expect(x.positions).toHaveLength(x.positionCount);
+  });
+
+  it("open_orders keeps every main-book order first, then the builder orders that fit", async () => {
+    const order = (coin: string, oid: number) => ({ coin, side: "B", limitPx: "100.0", sz: "1.0", oid, timestamp: 1, triggerCondition: "N/A", isTrigger: false, triggerPx: "0.0", children: [], isPositionTpsl: false, reduceOnly: false, orderType: "Limit", origSz: "1.0", tif: "Gtc", cloid: null });
+    const main = Array.from({ length: 30 }, (_, i) => order("ETH", i));
+    const xyz = Array.from({ length: 300 }, (_, i) => order("xyz:TSLA", 1000 + i));
+    // The venue mixes them; the tool lists the main book first.
+    fx.frontendOpenOrders = (b: Body) => (b.dex === "ALL_DEXS" ? [...xyz.slice(0, 150), ...main, ...xyz.slice(150)] : main);
+    const d = (await queries.openOrders({ user: USER }, venue.opts)).data as { count: number; orders: { coin: string; oid: number }[]; notListed: number; note: string };
+    expect(JSON.stringify(d).length).toBeLessThanOrEqual(24_000);
+    expect(d.count).toBe(330);
+    expect(d.orders.slice(0, 30).map((o) => o.oid)).toEqual(main.map((o) => o.oid));
+    expect(d.orders.length).toBeGreaterThan(30);
+    expect(d.notListed).toBe(330 - d.orders.length);
+    expect(d.note).toContain(`${d.notListed} builder-dex orders are not listed here (${d.notListed} on xyz)`);
+  });
+
+  it("open_orders adds nothing when everything fits", async () => {
+    const d = (await queries.openOrders({ user: USER }, venue.opts)).data as { count: number; orders: unknown[]; notListed?: number; note?: string };
+    expect(d.orders).toHaveLength(d.count);
+    expect(d.notListed).toBeUndefined();
+    expect(d.note).toBeUndefined();
+  });
+});

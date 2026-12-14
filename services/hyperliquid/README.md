@@ -120,7 +120,11 @@ Arguments for a few common questions:
 - Mark prices, funding and volume are cached for 15 seconds; the wide scans
   (`dex: "all"`, `dexes`, `funding_scan`) for 60. The list of markets is cached
   for 5 minutes.
-- Responses are cut at about 24,000 characters.
+- Responses are cut at about 24,000 characters. The account tools do not let
+  a large account turn into a cut-off string: `positions` and `account` list
+  the largest positions that fit and say how many are not listed;
+  `portfolio` and `open_orders` list the main book in full, then the
+  builder-dex rows that fit, and count the rest.
 - `account` reads funding for the last 7 days, or for fewer hours when an
   account holds so many positions that 7 days is more rows than one call
   reads. `funding.windowHours` says which.
