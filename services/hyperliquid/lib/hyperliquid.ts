@@ -763,8 +763,9 @@ export const queries = {
     const mids = (r.data ?? {}) as Record<string, string>;
     wide = wide && Object.keys(mids).some((k) => k.includes(":"));
     if (!args.coins || args.coins.length === 0) {
-      // Spot "@N" and outcome "#N" keys are noise without names: left out.
-      const perps = Object.entries(mids).filter(([k]) => !k.startsWith("@") && !k.startsWith("#") && !k.includes("/"));
+      // Spot "@N" and outcome "#N" keys are noise without names: left out. The
+      // venue's one named spot key, "PURR/USDC", stays: 0.1.0 returned it here.
+      const perps = Object.entries(mids).filter(([k]) => !k.startsWith("@") && !k.startsWith("#"));
       const main = perps.filter(([k]) => !k.includes(":"));
       const builder = perps.filter(([k]) => k.includes(":"));
       const want = (args.dex ?? MAIN_DEX).trim().toLowerCase() || MAIN_DEX;
@@ -776,7 +777,7 @@ export const queries = {
           data: {
             mids: Object.fromEntries(main),
             note:
-              "Main-book perp mids only. For spot prices pass coins or use spot_markets." +
+              "Main-book perp mids (plus PURR/USDC, the one spot pair the venue names here). For other spot prices pass coins or use spot_markets." +
               (builder.length > 0
                 ? ` Left out: ${builder.length} builder-dex mids (stocks, commodities, FX) on ${builderDexes.join(", ")}. Pass dex:"all" or a dex name for them, or name coins ("xyz:TSLA").`
                 : wide

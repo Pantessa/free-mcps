@@ -156,7 +156,8 @@ describe("price across dexes", () => {
   it("unfiltered: main-book mids, and it says how many builder mids it left out", async () => {
     const r = await queries.prices({}, venue.opts);
     const d = r.data as { mids: Record<string, string>; note: string };
-    expect(Object.keys(d.mids)).toEqual(["BTC", "ETH", "kPEPE"]);
+    // "PURR/USDC" is the one spot key the venue names in allMids; 0.1.0 returned it, so it stays.
+    expect(Object.keys(d.mids)).toEqual(["BTC", "ETH", "kPEPE", "PURR/USDC"]);
     expect(d.note).toContain("4 builder-dex mids");
     expect(d.note).toContain("xyz");
   });
@@ -165,7 +166,7 @@ describe("price across dexes", () => {
     const xyz = (await queries.prices({ dex: "xyz" }, venue.opts)).data as { mids: Record<string, string>; count: number };
     expect(Object.keys(xyz.mids)).toEqual(["xyz:TSLA", "xyz:NVDA", "xyz:GOLD"]);
     const all = (await queries.prices({ dex: "all" }, venue.opts)).data as { mids: Record<string, string>; count: number };
-    expect(all.count).toBe(7);
+    expect(all.count).toBe(8); // 3 main perps, PURR/USDC, 4 builder
     expect(Object.keys(all.mids).some((k) => k.startsWith("@") || k.startsWith("#"))).toBe(false);
   });
 

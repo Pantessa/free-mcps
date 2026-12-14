@@ -81,7 +81,7 @@ export const SPOT_CTXS = [
   { coin: "@2", markPx: "361", midPx: "361", prevDayPx: "361", dayNtlVlm: "12" },
 ];
 
-export const ALL_MIDS_MAIN = { BTC: "50010", ETH: "2000.5", kPEPE: "0.004", "@1": "60.1", "@2": "361", "#538920": "0.135", "#538921": "0.865" };
+export const ALL_MIDS_MAIN = { BTC: "50010", ETH: "2000.5", kPEPE: "0.004", "PURR/USDC": "0.0555", "@1": "60.1", "@2": "361", "#538920": "0.135", "#538921": "0.865" };
 export const ALL_MIDS_WIDE = { ...ALL_MIDS_MAIN, "xyz:TSLA": "360.1", "xyz:NVDA": "125.05", "xyz:GOLD": "3660.5", "io:NVDA": "125.2" };
 
 const summary = (v: string, ntl: string, used: string) => ({ accountValue: v, totalNtlPos: ntl, totalRawUsd: v, totalMarginUsed: used });
