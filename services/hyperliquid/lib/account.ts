@@ -344,6 +344,13 @@ export async function readFunding(
   return { ok: true, summary: summarizeFunding(rows, sinceMs, toTime, complete) };
 }
 
+/** Is the venue's total more than perps + spot by over 1% (and over $1)? Measured 2026-12-14 on HLP: $138M total, $2M in perps, the rest in its child vaults. */
+export function valueGap(total: number | null, perp: number | null, spot: number | null): boolean {
+  if (total === null || perp === null || spot === null) return false;
+  const gap = total - (perp + spot);
+  return gap > 1 && gap > total * 0.01;
+}
+
 /**
  * The latest fills without paying for 2,000 rows. `userFills` answers the
  * newest 2,000 and the venue charges weight per 20 rows, so the last day is
@@ -775,7 +782,9 @@ export const accountQueries = {
           spotUsd: spotOut?.totalUsd ?? null,
           ...(spotBacksPerps(accountMode)
             ? { note: "This account margins its perps from spot USDC, so perpUsd is money already counted in spotUsd: do not add them. totalUsd is the venue's figure." }
-            : {}),
+            : valueGap(totalValue, perpValue, spotOut?.totalUsd ?? null)
+              ? { note: "totalUsd is the venue's figure and is more than perpUsd + spotUsd. The rest is not broken out here; it can be money held in vaults (see the vaults tool)." }
+              : {}),
         },
         availableToTradeUsd: r2(available),
         withdrawableUsd: mainState ? r2(n(mainState.withdrawable)) : null,

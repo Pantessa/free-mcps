@@ -9,6 +9,7 @@ import {
   finalTwapStates,
   fundingWindowHours,
   readRecentFills,
+  valueGap,
   orderOutcome,
   shapeFees,
   shapeOrder,
@@ -200,6 +201,18 @@ describe("account tool", () => {
     const d = (await accountQueries.account({ user: USER }, venue.opts)).data as { funding: { complete: boolean; note: string; toTime: number } };
     expect(d.funding.complete).toBe(false);
     expect(d.funding.note).toContain("OLDEST");
+  });
+});
+
+describe("valueGap", () => {
+  it("is true only when the venue's total is clearly more than perps + spot", () => {
+    expect(valueGap(138_322_210, 2_027_559, 0)).toBe(true); // HLP: the rest is in child vaults
+    expect(valueGap(1000, 600, 400)).toBe(false);
+    expect(valueGap(1000.5, 600, 400)).toBe(false); // under $1
+    expect(valueGap(1005, 600, 400)).toBe(false); // under 1%
+    expect(valueGap(900, 600, 400)).toBe(false); // less, not more
+    expect(valueGap(null, 600, 400)).toBe(false);
+    expect(valueGap(1000, 600, null)).toBe(false);
   });
 });
 
