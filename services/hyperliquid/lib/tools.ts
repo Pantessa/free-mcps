@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { createMcpHandler } from "mcp-handler";
-import { queries, infoRequest, clip, type HlResult } from "./hyperliquid";
+import { queries, infoRequest, clip, MARKET_SORTS, type HlResult } from "./hyperliquid";
 import { guardInfoRequest, ALLOWED_INFO_TYPES } from "./info-guard";
 import { awaitSettlement } from "./watch";
 
@@ -46,7 +46,18 @@ const coinsArg = z
     (v) => (typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v),
     z.array(z.string()).max(50).optional(),
   )
-  .describe('Coin filter, e.g. ["BTC","ETH"] (or "BTC,ETH"). Spot pairs like "PURR/USDC" or bare "PURR" also resolve.');
+  .describe('Coin filter, e.g. ["BTC","ETH"] (or "BTC,ETH"). Builder-dex perps are "dex:TICKER" ("xyz:TSLA"); a bare "TSLA" resolves to wherever it trades most. Spot pairs like "PURR/USDC" also resolve.');
+
+// Which perp book: the main one, one builder dex (HIP-3), or every dex.
+const dexArg = z
+  .string()
+  .min(1)
+  .max(24)
+  .optional()
+  .describe('Which perp book: "main" (default: crypto perps), a builder dex name ("xyz" = stocks, commodities, FX; list them with `dexes`), or "all".');
+
+const COIN_HELP =
+  'Coin: a perp ("ETH"), a builder-dex perp ("xyz:TSLA", or bare "TSLA" which resolves to the dex where it trades most), or a spot pair ("HYPE/USDC", "@107").';
 
 const firstArg = z
   .number()
@@ -74,10 +85,17 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Perp Markets",
       description:
-        "Hyperliquid perpetual markets: mark/mid/oracle price, 24h change + volume, open interest (USD), hourly + annualized funding, max leverage. Default = top markets by 24h volume; pass `coins` for specific ones. Answers 'what's trading on Hyperliquid' / 'BTC funding rate'.",
-      inputSchema: { coins: coinsArg, first: firstArg },
+        "Hyperliquid perpetual markets: mark/mid/oracle price, 24h change + volume, open interest (USD), hourly + annualized funding, max leverage. Default = top main-book markets by 24h volume. `sort` reorders (gainers, losers, funding_high, funding_low, open_interest); `dex` picks the book: \"main\" (crypto), a builder dex such as \"xyz\" (stocks, commodities, FX: TSLA, NVDA, GOLD, EUR), or \"all\". Pass `coins` for specific ones (\"xyz:TSLA\" or bare \"TSLA\"). Every row says its `dex`. Answers 'what's trading on Hyperliquid' / 'top gainers' / 'can I trade Tesla' / 'BTC funding rate'.",
+      inputSchema: {
+        coins: coinsArg,
+        first: firstArg,
+        sort: z.enum(MARKET_SORTS).optional().describe("Order: volume (default), gainers, losers (24h change), funding_high, funding_low (hourly funding), open_interest."),
+        dex: dexArg,
+        minVolumeUsd: z.number().min(0).optional().describe("Leave out markets that traded less than this today (useful with gainers/losers/funding sorts, where thin markets crowd the top)."),
+      },
     },
-    async ({ coins, first }) => present(await queries.perpMarkets({ coins, first })),
+    async ({ coins, first, sort, dex, minVolumeUsd }) =>
+      present(await queries.perpMarkets({ coins, first, sort, dex, minVolumeUsd })),
   );
 
   server.registerTool(
@@ -96,10 +114,10 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Live Prices",
       description:
-        "Live mid prices. With `coins`, resolves perp names (BTC) and spot aliases (PURR, HYPE/USDC) in one call — the cheapest way to answer 'what's ETH at?'. Without `coins`, returns all perp mids.",
-      inputSchema: { coins: coinsArg },
+        "Live mid prices. With `coins`, resolves perp names (BTC), builder-dex perps (xyz:TSLA, or bare TSLA) and spot aliases (HYPE/USDC) in one call — the cheapest way to answer 'what's ETH at?' / 'what's Tesla at on Hyperliquid?'. Without `coins`, returns the main-book perp mids; pass `dex` (a builder dex name or \"all\") for the stock, commodity and FX perps.",
+      inputSchema: { coins: coinsArg, dex: dexArg },
     },
-    async ({ coins }) => present(await queries.prices({ coins })),
+    async ({ coins, dex }) => present(await queries.prices({ coins, dex })),
   );
 
   server.registerTool(
@@ -107,9 +125,9 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Orderbook (L2)",
       description:
-        "L2 orderbook for one coin (perp or spot): best bid/ask, mid, spread %, and up to 20 aggregated levels per side.",
+        "L2 orderbook for one coin (perp on any dex, or spot): best bid/ask, mid, spread %, and up to 20 aggregated levels per side.",
       inputSchema: {
-        coin: z.string().min(1).describe('Coin: perp name ("ETH") or spot pair ("HYPE/USDC", "@107").'),
+        coin: z.string().min(1).describe(COIN_HELP),
         depth: z.number().int().min(1).max(20).optional().describe("Levels per side (default 10, max 20)."),
         nSigFigs: z
           .number()
@@ -128,9 +146,9 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Candles (OHLCV)",
       description:
-        "OHLCV candle history for one coin (perp or spot). Choose an `interval` and either `hoursBack` (default 24) or explicit startTime/endTime (ms). Keep interval × window sane — the response is capped.",
+        "OHLCV candle history for one coin (perp on any dex, or spot). Choose an `interval` and either `hoursBack` (default 24) or explicit startTime/endTime (ms). Keep interval × window sane — the response is capped.",
       inputSchema: {
-        coin: z.string().min(1).describe('Coin: perp name ("BTC") or spot pair ("HYPE/USDC").'),
+        coin: z.string().min(1).describe(COIN_HELP),
         interval: z.enum(INTERVALS).describe("Candle interval."),
         hoursBack: z.number().min(0.1).max(24 * 90).optional().describe("Lookback window in hours (default 24)."),
         startTime: z.number().int().optional().describe("Window start, ms since epoch (overrides hoursBack)."),
@@ -146,9 +164,9 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Funding Rates",
       description:
-        "Funding for one perp: recent hourly funding history plus the PREDICTED next rate on Hyperliquid vs Binance/Bybit (cross-venue basis). Rates are hourly fractions — ×24×365 for APR.",
+        "Funding for one perp: recent hourly funding history, the latest rate annualized, plus the PREDICTED next rate on Hyperliquid vs Binance/Bybit (cross-venue basis; main-book coins only). Works for builder-dex perps too (\"xyz:TSLA\"). Rates are hourly fractions — ×24×365 for APR. To rank funding across markets use funding_scan.",
       inputSchema: {
-        coin: z.string().min(1).describe('Perp coin name, e.g. "ETH".'),
+        coin: z.string().min(1).describe('Perp coin name, e.g. "ETH", "kPEPE", "xyz:TSLA".'),
         hoursBack: z.number().min(1).max(24 * 30).optional().describe("History window in hours (default 24)."),
       },
     },
@@ -161,7 +179,7 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Account Portfolio",
       description:
-        "Full Hyperliquid account view for an address: perp positions (size, entry, liquidation px, unrealized PnL, leverage), margin + collateral, spot balances, and day/week/month/all-time PnL. THE tool for 'what are my positions' / 'how is my account doing'. For 'how much can I trade with', read `perp.availableToTradeUsd`, NOT `perp.withdrawableUsd`: on a unified account (`accountMode` = \"unifiedAccount\", also portfolio margin) collateral lives in spot USDC and `withdrawableUsd` reads ~0 while the account is fully funded.",
+        "Full Hyperliquid account view for an address: perp positions (size, entry, liquidation px, unrealized PnL, leverage), margin + collateral, spot balances, and day/week/month/all-time PnL. THE tool for 'what are my positions' / 'how is my account doing'. `perp.positions` is the main book; positions on builder dexes (stocks, commodities, FX) are under `perp.dexes[]`. For the same account with every number worked out (mark, return, distance to liquidation, funding paid), use `account`. For 'how much can I trade with', read `perp.availableToTradeUsd`, NOT `perp.withdrawableUsd`: on a unified account (`accountMode` = \"unifiedAccount\", also portfolio margin) collateral lives in spot USDC and `withdrawableUsd` reads ~0 while the account is fully funded.",
       inputSchema: { user: userArg },
     },
     async ({ user }) => present(await queries.portfolio({ user })),
@@ -172,7 +190,7 @@ export function registerHyperliquidTools(server: Server): void {
     {
       title: "Open Orders",
       description:
-        "An address's resting orders with full detail: side, size, limit price, order type, trigger/TP-SL info, reduce-only flag, oid + cloid. Answers 'what orders do I have open?'.",
+        "An address's resting orders on every dex (main book, builder dexes, spot) with full detail: side, size, limit price, order type, trigger/TP-SL info, reduce-only flag, oid + cloid. Answers 'what orders do I have open?'.",
       inputSchema: { user: userArg },
     },
     async ({ user }) => present(await queries.openOrders({ user })),
