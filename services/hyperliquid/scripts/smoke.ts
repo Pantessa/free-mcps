@@ -224,11 +224,13 @@ async function main() {
 
   await check("portfolio keeps the main book and adds builder dexes; open_orders reads every dex", async () => {
     const [pf, oo] = await Promise.all([queries.portfolio({ user: TRADER }), queries.openOrders({ user: TRADER })]);
-    const d = dig<{ perp: { positions: { coin: string }[]; dexes: { dex: string; positions: unknown[] }[]; dexesUnread?: string[] } }>(pf);
-    const o = dig<{ count: number; note?: string }>(oo);
+    const d = dig<{ perp: { positions: { coin: string }[]; dexes: { dex: string; positionCount: number; positions: unknown[] }[]; dexesUnread?: string[] } }>(pf);
+    const o = dig<{ count: number; orders: unknown[]; notListed?: number; note?: string }>(oo);
+    // A note is expected only when a very large account had rows left out to fit the answer.
+    const ordersWhole = o.orders.length + (o.notListed ?? 0) === o.count && (!o.note || (o.notListed ?? 0) > 0);
     return {
-      pass: pf.ok && oo.ok && Array.isArray(d.perp.dexes) && !d.perp.dexesUnread && d.perp.positions.every((p) => !p.coin.includes(":")) && !o.note,
-      detail: `main ${d.perp.positions.length} positions, builder: ${d.perp.dexes.map((x) => `${x.dex}:${x.positions.length}`).join(" ") || "none"}; ${o.count} open orders`,
+      pass: pf.ok && oo.ok && Array.isArray(d.perp.dexes) && !d.perp.dexesUnread && d.perp.positions.every((p) => !p.coin.includes(":")) && ordersWhole,
+      detail: `main ${d.perp.positions.length} positions, builder: ${d.perp.dexes.filter((x) => x.positionCount > 0).map((x) => `${x.dex}:${x.positions.length}/${x.positionCount}`).join(" ") || "none"}; ${o.count} open orders (${o.orders.length} listed)`,
     };
   });
 
