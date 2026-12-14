@@ -523,6 +523,9 @@ export const marketQueries = {
         coin: row.coin,
         dex: row.dex,
         fundingHourly: row.fundingHourly,
+        // The same rate as a percent per hour (0.0000125 is 0.00125%), so a
+        // reader never has to move the decimal point.
+        hourlyPct: rate === null ? null : Number((rate * 100).toPrecision(6)),
         annualizedPct: row.fundingAnnualizedPct,
         // Who pays: positive funding is paid by longs to shorts.
         paidBy: rate === null || rate === 0 ? null : rate > 0 ? "longs" : "shorts",
@@ -548,7 +551,13 @@ export const marketQueries = {
       };
     };
     const eligible = got.rows.filter((r) => n(r.fundingHourly) !== null && (r.volume24hUsd ?? 0) >= minVolume);
-    const byRate = [...eligible].sort((a, b) => n(b.fundingHourly)! - n(a.fundingHourly)!);
+    // Equal rates are ordered by today's volume, busiest first.
+    const byRate = [...eligible].sort((a, b) => n(b.fundingHourly)! - n(a.fundingHourly)! || (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0));
+    // Many balanced markets sit on the same rate at once (the venue's
+    // baseline). When more of them share the top rate than the list shows,
+    // say so: "highest" is then a tie, not a ranking.
+    const topRate = byRate.length > 0 ? n(byRate[0].fundingHourly)! : null;
+    const tiedAtTop = topRate === null ? 0 : byRate.filter((r) => n(r.fundingHourly) === topRate).length;
     return {
       ok: true,
       status: 200,
@@ -557,8 +566,18 @@ export const marketQueries = {
         marketsScanned: eligible.length,
         minVolumeUsd: minVolume,
         highest: byRate.slice(0, first).map(shape),
+        ...(topRate !== null && tiedAtTop > first
+          ? {
+              highestTie: {
+                markets: tiedAtTop,
+                hourlyPct: Number((topRate * 100).toPrecision(6)),
+                annualizedPct: round(topRate * 24 * 365 * 100, 2),
+                note: `${tiedAtTop} markets share the top rate, so "highest" is a tie: the list shows the busiest ${first} of them. Rates differ at the low end.`,
+              },
+            }
+          : {}),
         lowest: byRate.slice(-first).reverse().map(shape),
-        note: "Rates are per hour on Hyperliquid (annualized = x24x365). `predicted` is the venue's forecast of the next rate here and on Binance and Bybit, put on an hourly footing; it exists for main-book coins only.",
+        note: "fundingHourly is a fraction per hour; hourlyPct is the same rate as a percent (0.0000125 = 0.00125% an hour). Rates are per hour on Hyperliquid (annualized = x24x365). `predicted` is the venue's forecast of the next rate here and on Binance and Bybit, put on an hourly footing; it exists for main-book coins only.",
         ...(predicted.ok ? {} : { unread: ["predicted funding"] }),
         ...(got.unread.length > 0 ? { unreadDexes: got.unread } : {}),
       },

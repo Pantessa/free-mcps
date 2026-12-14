@@ -251,6 +251,10 @@ describe("funding_scan", () => {
     expect(d.highest[0]).toMatchObject({ coin: "kPEPE", paidBy: "longs" });
     expect(d.highest[0]!.predicted).toEqual([expect.objectContaining({ venue: "hyperliquid", hourly: 0.0001 })]); // the null Bybit row is dropped
     expect(d.lowest[0]).toMatchObject({ coin: "ETH", paidBy: "shorts" });
+    // The rate is also given as a percent per hour, and a ranking with no tie carries no tie note.
+    const top = d.highest[0] as unknown as { fundingHourly: string; hourlyPct: number };
+    expect(top.hourlyPct).toBeCloseTo(Number(top.fundingHourly) * 100, 10);
+    expect((d as unknown as { highestTie?: unknown }).highestTie).toBeUndefined();
     const eth = (await marketQueries.fundingScan({ first: 3 }, venue.opts)).data as Scan;
     const binance = eth.highest.find((r) => r.coin === "ETH")!.predicted!.find((p) => p.venue === "binance")!;
     expect(binance).toMatchObject({ intervalHours: 8, hourly: 0.00001 }); // 0.00008 over 8 hours
