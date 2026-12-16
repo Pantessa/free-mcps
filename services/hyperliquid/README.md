@@ -4,8 +4,8 @@ Hyperliquid over MCP, straight from the venue's public API. No API key, no
 account, no payment gate. Version 0.2.0.
 
 ```
-POST https://hyperliquid-mcp.yeetful.com/mcp      (MCP Streamable HTTP)
-GET  https://hyperliquid-mcp.yeetful.com/api/info (what this service is)
+POST https://hyperliquid-mcp.pantessa.com/mcp      (MCP Streamable HTTP)
+GET  https://hyperliquid-mcp.pantessa.com/api/info (what this service is)
 ```
 
 ## The read-only promise
@@ -90,7 +90,7 @@ works for any address.
 A tool call is a JSON-RPC `tools/call` over `/mcp`:
 
 ```bash
-curl -s -X POST https://hyperliquid-mcp.yeetful.com/mcp \
+curl -s -X POST https://hyperliquid-mcp.pantessa.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"order_preview","arguments":{"coin":"ETH","side":"long","usd":1000,"leverage":5}}}'
 ```

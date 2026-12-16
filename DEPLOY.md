@@ -5,18 +5,18 @@ The website directory rows are already seeded on Neon pointing at these hosts:
 
 | Service | Vercel root directory | Domain (seeded in DB) |
 |---|---|---|
-| uniswap | `services/uniswap` | `uniswap-mcp.yeetful.com` |
-| snapshot | `services/snapshot` | `snapshot-mcp.yeetful.com` |
-| hyperliquid | `services/hyperliquid` | `hyperliquid-mcp.yeetful.com` (not yet deployed/seeded) |
-| cow | `services/cow` | `cow-mcp.yeetful.com` (not yet deployed/seeded) |
-| aave | `services/aave` | `aave-mcp.yeetful.com` (not yet deployed/seeded) |
-| near-intents | `services/near-intents` | `near-intents-mcp.yeetful.com` (not yet deployed/seeded) |
-| yeetful-tool-wallet | `services/yeetful-tool-wallet` | `wallet-mcp.yeetful.com` (not yet deployed/seeded) |
-| lido | `services/lido` | `lido-mcp.yeetful.com` (not yet deployed/seeded) |
-| robinhood | `services/robinhood` | `robinhood-mcp.yeetful.com` (not yet deployed/seeded) |
-| opensea | `services/opensea` | `opensea-mcp.yeetful.com` (not yet deployed/seeded) |
-| morpho | `services/morpho` | `morpho-mcp.yeetful.com` (not yet deployed/seeded) |
-| basenames | `services/basenames` | `basenames-mcp.yeetful.com` (not yet deployed/seeded) |
+| uniswap | `services/uniswap` | `uniswap-mcp.pantessa.com` |
+| snapshot | `services/snapshot` | `snapshot-mcp.pantessa.com` |
+| hyperliquid | `services/hyperliquid` | `hyperliquid-mcp.pantessa.com` (not yet deployed/seeded) |
+| cow | `services/cow` | `cow-mcp.pantessa.com` (not yet deployed/seeded) |
+| aave | `services/aave` | `aave-mcp.pantessa.com` (not yet deployed/seeded) |
+| near-intents | `services/near-intents` | `near-intents.pantessa.com` (not yet deployed/seeded) |
+| yeetful-tool-wallet | `services/yeetful-tool-wallet` | `wallet-mcp.pantessa.com` (not yet deployed/seeded) |
+| lido | `services/lido` | `lido-mcp.pantessa.com` (not yet deployed/seeded) |
+| robinhood | `services/robinhood` | `robinhood-mcp.pantessa.com` (not yet deployed/seeded) |
+| opensea | `services/opensea` | `opensea-mcp.pantessa.com` (not yet deployed/seeded) |
+| morpho | `services/morpho` | `morpho-mcp.pantessa.com` (not yet deployed/seeded) |
+| basenames | `services/basenames` | `basenames-mcp.pantessa.com` (not yet deployed/seeded) |
 
 ## Steps (per service, ~3 min)
 
@@ -48,10 +48,10 @@ The website directory rows are already seeded on Neon pointing at these hosts:
    - `RATE_LIMIT_PER_MINUTE` (default 60/IP)
 4. Deploy, then add the custom domain above (Settings → Domains; DNS CNAME →
    `cname.vercel-dns.com`).
-5. Smoke: `curl https://uniswap-mcp.yeetful.com/api/info` → `"gated": false`,
+5. Smoke: `curl https://uniswap-mcp.pantessa.com/api/info` → `"gated": false`,
    then a live tools/list:
    ```bash
-   curl -s -X POST https://uniswap-mcp.yeetful.com/mcp \
+   curl -s -X POST https://uniswap-mcp.pantessa.com/mcp \
      -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -o '"name":"[a-z_]*"'
    ```
