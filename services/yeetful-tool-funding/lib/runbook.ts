@@ -16,7 +16,7 @@ export interface RunbookStep {
   /** build → sign+broadcast · notify → optional speed-up · await → poll until
    *  settled · act → the follow-up the funding was FOR. */
   kind: "build" | "notify" | "await" | "act";
-  /** Tool on the NEAR Intents MCP (near-intents.yeetful.com/mcp). Absent on
+  /** Tool on the NEAR Intents MCP (near-intents.pantessa.com/mcp). Absent on
    *  the final `act` step — that one belongs to whatever layer refused. */
   tool?: "build_swap" | "submit_deposit_tx" | "await_completion";
   params?: Record<string, unknown>;

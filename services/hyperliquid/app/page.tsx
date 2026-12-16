@@ -15,7 +15,7 @@ export default function Home() {
       </p>
 
       <h2 style={{ fontSize: 16, marginTop: 32 }}>Endpoint</h2>
-      <pre style={pre}>POST https://hyperliquid-mcp.yeetful.com/mcp</pre>
+      <pre style={pre}>POST https://hyperliquid-mcp.pantessa.com/mcp</pre>
 
       <h2 style={{ fontSize: 16, marginTop: 24 }}>Tools ({TOOL_CATALOG.length})</h2>
       {GROUPS.map((group) => (

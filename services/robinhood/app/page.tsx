@@ -31,7 +31,7 @@ export default function Home() {
       </p>
 
       <div style={{ background: "#11151d", border: "1px solid #232a38", borderRadius: 10, padding: "14px 18px", margin: "22px 0" }}>
-        <code style={{ color: "#7ee787" }}>POST https://robinhood-mcp.yeetful.com/mcp</code>
+        <code style={{ color: "#7ee787" }}>POST https://robinhood-mcp.pantessa.com/mcp</code>
         <p style={{ color: "#8b93a7", margin: "8px 0 0", fontSize: 13 }}>
           Streamable HTTP MCP endpoint (also /sse). Discovery: <a href="/api/info" style={{ color: "#79b8ff" }}>/api/info</a>
         </p>

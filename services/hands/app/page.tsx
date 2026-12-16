@@ -23,7 +23,7 @@ export default function Home() {
       </p>
       <h2 style={{ fontSize: 18, marginBottom: 6 }}>Connect</h2>
       <pre style={pre}>
-        <code>claude mcp add --transport http pantessa-hands https://hands-mcp.yeetful.com/mcp</code>
+        <code>claude mcp add --transport http pantessa-hands https://hands-mcp.pantessa.com/mcp</code>
       </pre>
       <p style={{ color: "#8b93a7" }}>
         Tools: <code>what_pantessa_can_do</code> · <code>scan_wallet</code> ·{" "}
