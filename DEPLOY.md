@@ -16,6 +16,7 @@ The website directory rows are already seeded on Neon pointing at these hosts:
 | robinhood | `services/robinhood` | `robinhood-mcp.yeetful.com` (not yet deployed/seeded) |
 | opensea | `services/opensea` | `opensea-mcp.yeetful.com` (not yet deployed/seeded) |
 | morpho | `services/morpho` | `morpho-mcp.yeetful.com` (not yet deployed/seeded) |
+| basenames | `services/basenames` | `basenames-mcp.yeetful.com` (not yet deployed/seeded) |
 
 ## Steps (per service, ~3 min)
 
