@@ -29,6 +29,7 @@ fleet). Same architecture, same trust model, minus the 402:
 | `services/near-intents` | Cross-chain swaps over the official NEAR Intents 1Click API (~190 assets, ~35 chains — USDC Base→Arbitrum, ETH→SOL, USDC→BTC…): dry-run quotes, then ONE unsigned deposit transfer the USER signs on any of 9 EVM origin chains; solvers deliver on the destination chain automatically, tracked to SUCCESS with explorer links. Every response narrates the flow step-by-step | `how_it_works`, `chains`, `tokens`, `quote`, `build_swap`, `submit_deposit_tx`, `check_status`, `await_completion` |
 | `services/yeetful-tool-wallet` | **Internal Yeetful tool** (the `yeetful-tool-*` naming marks first-party utility MCPs, vs protocol wrappers): multichain wallet reads via Alchemy (9 top EVM chains — Ethereum, Base, Arbitrum, Optimism, Polygon, BNB, Avalanche, Scroll, Gnosis): USD-priced whole-wallet portfolios (spam filtered, returns a structured payload the Yeetful chat renders as a rich card), gas balances, precise token balances, recent transfers w/ scam-symbol flagging, and tx confirmation status — the fresh-data layer after any swap/transfer settles | `chains`, `portfolio`, `gas_balances`, `token_balance`, `recent_transactions`, `transaction_status` |
 | `services/morpho` | Morpho (Blue) lending on Ethereum + Base against the canonical bytecode-verified singleton: market discovery with live supply/borrow APYs via the official Blue API (pinned on-chain fallback when it's down), per-address positions computed from on-chain state (supplied, collateral, debt with accrued interest, health factor), local health-factor previews, and construction-only lend/borrow/repay/withdraw transactions the USER signs — fails closed on balances, borrowing power, liquidity, and thin health factors | `markets`, `market_info`, `position`, `preview`, `build_lend`, `build_supply_collateral`, `build_borrow`, `build_repay`, `build_withdraw`, `build_withdraw_collateral` |
+| `services/basenames` | Base names (name.base.eth) on Base, read directly over RPC against Base's own registrar controller: whether a name is free and its live price in ETH (with free names close to a taken one), a name to its address, holder and expiry, an address to its primary name (shown only when the name points back), and the ONE construction-only registration transaction the USER signs: no commit step, no approval, exactly the price, dry-run on Base before it is returned. Plain labels only (a to z, 0 to 9, single hyphens, 3 to 20 characters) so a name has one spelling | `check`, `lookup`, `primary_name`, `build_register` |
 
 ## Develop
 
@@ -54,6 +55,7 @@ API base, default https://1click.chaindefuser.com),
 `ALCHEMY_API_KEY` (yeetful-tool-wallet; REQUIRED — all reads go through Alchemy),
 `ETH_RPC_URL` / `BASE_RPC_URL` (morpho; optional — override the keyless
 publicnode defaults per chain),
+`BASE_RPC_URL` (basenames; optional, defaults to base-rpc.publicnode.com),
 `RATE_LIMIT_PER_MINUTE` (default 60/IP).
 
 ## Shared kit
